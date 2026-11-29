@@ -1,0 +1,40 @@
+name: multi-pet APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: patch
+        run: |
+          git apply --check multi-pet-minimal.patch
+          git apply multi-pet-minimal.patch
+          git diff --stat
+      - name: toolchain
+        run: bash tooling/setup-toolchain.sh
+      - name: free disk
+        run: |
+          rm -rf "$HOME/dev/android-sdk/emulator" "$HOME/dev/android-sdk/system-images"
+          df -h /
+      - name: runtime
+        run: |
+          source tooling/env.sh
+          bash runtime/build-runtime.sh arm64-v8a
+      - name: apk
+        run: |
+          source tooling/env.sh
+          bash tooling/build-apk.sh -f arm64 --side --no-companion --no-star
+      - name: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag=pet-$(date +%Y%m%d-%H%M)
+          gh release create "$tag" app/build/app/outputs/flutter-apk/*.apk --title "multi-pet $tag" --notes "side build, installs next to the release app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: app/build/app/outputs/flutter-apk/*.apk
