@@ -1,0 +1,96 @@
+diff --git a/app/lib/pets/pet_signals.dart b/app/lib/pets/pet_signals.dart
+index 7bf21a5..5e457a9 100644
+--- a/app/lib/pets/pet_signals.dart
++++ b/app/lib/pets/pet_signals.dart
+@@ -139,6 +139,23 @@ final currentPetPackProvider = Provider<PetPack?>((ref) {
+   return ref.watch(petPackProvider(id)).value;
+ });
+ 
++/// Every pet that stands in the chat page, in the order they stand (multi-pet,
++/// minimal version): all three built-in pets, plus a brought one in the middle
++/// when that is the chosen one. At most three.
++final petTroupeProvider = Provider<List<PetPack>>((ref) {
++  final chosen = ref.watch(petPrefsProvider.select((p) => p.packId));
++  if (chosen == noPetId) return const [];
++  final ids = [...builtInPets];
++  if (!ids.contains(chosen)) ids.insert(ids.length ~/ 2, chosen);
++  final packs = <PetPack>[];
++  for (final id in ids) {
++    if (packs.length >= 3) break;
++    final pack = ref.watch(petPackProvider(id)).value;
++    if (pack != null) packs.add(pack);
++  }
++  return packs;
++});
++
+ // ── Alerts → events ──────────────────────────────────────────────────────────
+ 
+ /// Where `ChatAlertsController` hands every alert, for the pet.
+diff --git a/app/lib/ui/pets/pet_stage.dart b/app/lib/ui/pets/pet_stage.dart
+index 02ca461..d78a64b 100644
+--- a/app/lib/ui/pets/pet_stage.dart
++++ b/app/lib/ui/pets/pet_stage.dart
+@@ -920,6 +920,40 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
+     if (shown) _bodyFullyHidden = false;
+     final pauseSprite = !visible && (_bodyFullyHidden || fadeDuration == Duration.zero);
+ 
++    // Multi-pet (minimal): the other pets stand beside the one the state machine
++    // drives, on the same perch and baseline, each with its own sprite clock.
++    // They take no touches; the bubble is the one that moves.
++    final troupe = ref.watch(petTroupeProvider);
++    final leaderAt = troupe.indexWhere((p) => p.id == pack.id);
++    final laneWidth = troupe.isEmpty
++        ? 0.0
++        : troupe.map((p) => p.canvas.width * s).reduce((a, b) => a > b ? a : b) * 0.8 + 4;
++    final mates = <Widget>[
++      for (var i = 0; i < troupe.length; i++)
++        if (i != leaderAt)
++          CompositedTransformFollower(
++            link: spot.link,
++            showWhenUnlinked: false,
++            offset: origin + Offset((i - leaderAt) * laneWidth, 0),
++            child: IgnorePointer(
++              child: AnimatedOpacity(
++                opacity: shown ? 1 : 0,
++                duration: fadeDuration,
++                curve: AppMotion.std,
++                child: SizedBox.fromSize(
++                  size: Size(troupe[i].canvas.width * s, troupe[i].canvas.height * s),
++                  child: PetSprite(
++                    pack: troupe[i],
++                    anim: troupe[i].animFor(pet.state, tier: pet.tier),
++                    scale: s,
++                    paused: pauseSprite,
++                  ),
++                ),
++              ),
++            ),
++          ),
++    ];
++
+     final body = CompositedTransformFollower(
+       link: spot.link,
+       showWhenUnlinked: false,
+@@ -988,7 +1022,12 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
+     final stateAnim = _variant ?? pack.animFor(pet.state, tier: pet.tier);
+     final headArt = math.min(pack.contentBox.top, stateAnim.box.top) * s;
+     final bubbleBox = Size(math.max(0, _stage.width - 2 * PetMetrics.bubbleMargin), room);
+-    final centre = spot.rect.left + origin.dx + pack.anchorX * s - PetMetrics.bubbleMargin;
++    // Multi-pet: the bubble goes to one pet picked from the troupe, so it sits
++    // over that one rather than always over the leader.
++    final speaking = bubble == null || troupe.isEmpty || leaderAt < 0
++        ? 0.0
++        : ((bubble.id.hashCode % troupe.length) - leaderAt) * laneWidth;
++    final centre = spot.rect.left + origin.dx + speaking + pack.anchorX * s - PetMetrics.bubbleMargin;
+     final speech = TweenAnimationBuilder<double>(
+       tween: Tween(end: headArt),
+       duration: AppMotion.of(context, AppMotion.standard),
+@@ -1022,7 +1061,7 @@ class PetLayerState extends ConsumerState<PetLayer> with TickerProviderStateMixi
+       ),
+     );
+ 
+-    return Stack(clipBehavior: Clip.none, children: [body, speech]);
++    return Stack(clipBehavior: Clip.none, children: [...mates, body, speech]);
+   }
+ 
+   void _armUnhide(PetPrefs prefs) {
